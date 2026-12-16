@@ -197,6 +197,31 @@ func setFrequency(c RadioConfig, hz float64) error {
 	return err
 }
 
+func setGain(c RadioConfig) error {
+	if c.Device == deviceHackrf {
+		return fmt.Errorf("HackRF gain applies by restarting the stream")
+	}
+	iioAttr, err := resolveTool("iio_attr", c.ToolsDir)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	mode := "slow_attack"
+	if c.GainDB != nil {
+		mode = "manual"
+	}
+	if _, err := runTool(ctx, iioAttr, "-u", c.URI, "-i", "-c", "ad9361-phy",
+		"voltage0", "gain_control_mode", mode); err != nil {
+		return err
+	}
+	if c.GainDB != nil {
+		_, err = runTool(ctx, iioAttr, "-u", c.URI, "-i", "-c", "ad9361-phy",
+			"voltage0", "hardwaregain", fmt.Sprintf("%.1f", *c.GainDB))
+	}
+	return err
+}
+
 type SharedBlock struct {
 	mu   sync.Mutex
 	data []byte

@@ -58,13 +58,13 @@ By default shapes are saved to the current directory; `--dir` sets the directory
 You need `hackrf_info` for auto-detection and `hackrf_transfer` for capture (package `hackrf` / `hackrf-tools`; on Windows `hackrf_info.exe` and `hackrf_transfer.exe`). Launch:
 
 ```sh
-./antsdr-tui --device hackrf --rate 10e6 --freq 950e6 --lna 16 --vga 20
+./antsdr-tui --device hackrf --rate 10e6 --freq 950e6 --lna 0 --vga 0
 ```
 
 - `--device hackrf` or the short `--hackrf` selects the HackRF USB backend;
 - `--rate` — 2..20 MHz (default 10 MHz for HackRF, 20 MHz for ANTSDR; an explicit `--rate` wins);
 - `--freq` — frequency 1..6000 MHz;
-- `--lna` — LNA 0..40 dB (step 8 dB, default 16), `--vga` — VGA 0..62 dB (step 2 dB, default 20), `--amp` — enable the RF amplifier;
+- `--lna` — LNA 0..40 dB (step 8 dB, default 0), `--vga` — VGA 0..62 dB (step 2 dB, default 0), `--amp` — enable the RF amplifier;
 - `--bw` — baseband filter bandwidth; the value is rounded to the nearest supported HackRF one (1.75..28 MHz);
 - `--gain` is not used for HackRF — use `--lna/--vga/--amp`;
 - the HackRF stream is signed 8-bit IQ (CS8), normalized in the analyzer to the same full-scale as SC16 ANTSDR, so metrics and saved JSON are comparable across devices;
@@ -111,14 +111,38 @@ At the bottom are the current frame metrics and control hints:
 | `↑` / `↓` | change step |
 | `-` / `+` | decrease/increase tracking bandwidth by 1 MHz |
 | `s` | save the signal shape to `--dir` |
+| `g` | gain menu: HackRF `LNA`/`VGA`/`AMP`; ANTSDR manual `RX Gain` (`a` restores auto) |
+| `p` | PSK constellation view (press again for live) |
+| `m` / `k` | constellation modulation `AUTO/QPSK/8PSK/BPSK` / FEC code-rate label |
 | `c` | change connection (enter `hackrf` or ANTSDR IP/URI) |
 | `u` | quickly switch to ANTSDR USB RNDIS `ip:192.168.2.1` |
 | `Tab` | go to comparison of saved shapes |
-| `?` | open/close the legend (live and compare) |
+| `?` | open/close the legend (live, constellation and compare) |
 | `Esc` | close the legend |
 | `q` | quit |
 
+In the gain dialog (`g`): `↑/↓` selects a row, `←/→` changes it (`AMP` toggles), `d` resets defaults (`LNA 0 / VGA 0 / AMP off`; ANTSDR auto), `Enter` applies, `Esc` cancels; for ANTSDR `a` restores automatic gain. HackRF gain changes restart the IQ stream; ANTSDR changes apply live.
+
 Capture uses `iio_readdev` (ANTSDR) or `hackrf_transfer` (HackRF); on the device the utility changes RX LO, sample rate, bandwidth and gain/gains. Before launch close SDRangel, iio-oscilloscope and other programs that may hold the SDR so they do not occupy the device.
+
+## PSK constellation / Созвездие PSK
+
+Press `p` in live or compare view to open the PSK constellation; `p` again returns to live.
+
+![PSK constellation in Go TUI](images/constellation-go.png)
+
+The screenshot is a real QPSK 3/5 signal at 950 MHz, 3 MS/s on the HackRF input (LNA/VGA 0 dB). Auto-detection picks QPSK; the four clusters are visible, with EVM ≈8% residual phase noise after carrier tracking. The FEC 3/5 label was selected manually with `k` (`Modcod/Модкод: QPSK 3/5`).
+
+![Modulation selection menu in Go TUI](images/constellation-menu-go.png)
+
+Press `m` to open this modulation menu, select with `↑/↓` and apply with `Enter` (`Esc` cancels). The `k` key opens the matching code-rate menu.
+
+- The analyzer applies an RRC matched filter (rolloff 0.35), recovers symbol timing and carrier offset/phase, and plots normalized I/Q symbols (RMS radius = 1) as a Braille scatter. **EVM** is the RMS distance to the nearest ideal point; **Rel** is the RMS phase error divided by the ideal spacing.
+- **Automatic symbol rate** is used by default (`--symbol-rate 0`); `--symbol-rate HZ` sets it manually. If no symbol-rate line is detected (for example raw symbol samples at the sample rate), the view falls back to the raw samples.
+- **Automatic modulation** (`--mod auto`, default) evaluates BPSK, QPSK and 8PSK and reports the chosen order and confidence. Manual selection in TUI: press `m` to open the modulation menu, choose with `↑/↓`, confirm with `Enter` (`Esc` cancels); CLI flag `--mod bpsk|qpsk|8psk` also works.
+- **Modcod/code rate**: only modulation type can be inferred from the constellation; FEC code rate does not change the PSK constellation. Press `k` to open the code-rate selection menu (or use `--modcod qpsk-1/4`, `--modcod 8psk-3/4`). The label is shown in the `Modcod/Модкод` field.
+- A clean high-SNR source should show tight clusters at the ideal angles (2/4/8 per circle). Arcs or wide smears indicate residual phase noise, low SNR, clipping or an unsuitable/symbol-rate/pulse-shape setting. Very narrow or missing clusters can also be caused by LO phase noise in the source/receiver chain.
+- Keys in this view: `←/→` (or `h/l`) tune by the selected step, `1/2/3` set step 1 kHz/1 MHz/10 MHz, `↑/↓` change step, `m` modulation selection menu, `k` code-rate selection menu, `c` connection menu, `u` USB RNDIS, `?` legend, `q` quit.
 
 ## Legend / Легенда
 

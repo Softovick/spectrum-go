@@ -121,9 +121,12 @@ func runLive(args []string) error {
 	trackBw := fs.Float64("track-bw", 8e6, "initial tracking bandwidth, Hz")
 	bw := fs.Float64("bw", 0, "RX analog/baseband bandwidth, Hz (0 = default)")
 	gain := fs.Float64("gain", math.NaN(), "manual RX gain, dB (ANTSDR only)")
-	lna := fs.Float64("lna", 16, "HackRF RX LNA gain, dB (0..40, step 8)")
-	vga := fs.Float64("vga", 20, "HackRF RX VGA gain, dB (0..62, step 2)")
+	lna := fs.Float64("lna", 0, "HackRF RX LNA gain, dB (0..40, step 8)")
+	vga := fs.Float64("vga", 0, "HackRF RX VGA gain, dB (0..62, step 2)")
 	amp := fs.Bool("amp", false, "enable HackRF RF amplifier")
+	modFlag := fs.String("mod", "auto", "constellation PSK modulation: auto, bpsk, qpsk or 8psk")
+	modcodFlag := fs.String("modcod", "auto", "optional modcod MOD-RATE (e.g. qpsk-1/4) for constellation view")
+	symbolRate := fs.Float64("symbol-rate", 0, "PSK symbol rate Hz for constellation view (0 = auto)")
 	dir := fs.String("dir", ".", "directory for saved shape files and comparison")
 	toolsDir := fs.String("tools-dir", "", "directory containing iio_readdev/iio_attr/hackrf_transfer (default: PATH)")
 	fs.Usage = func() {
@@ -141,14 +144,36 @@ func runLive(args []string) error {
 	}
 	rateSet := false
 	connExplicit := false
+	modExplicit := false
+	modcodExplicit := false
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "rate":
 			rateSet = true
 		case "device", "hackrf", "uri", "usb":
 			connExplicit = true
+		case "mod":
+			modExplicit = true
+		case "modcod":
+			modcodExplicit = true
 		}
 	})
+	modMode, err := normalizeModMode(*modFlag)
+	if err != nil {
+		return err
+	}
+	codeRate := ""
+	if modcodExplicit && *modcodFlag != "" && !strings.EqualFold(strings.TrimSpace(*modcodFlag), "auto") {
+		mcMod, mcRate, err := parseModcod(*modcodFlag)
+		if err != nil {
+			return err
+		}
+		if modExplicit && modMode != "auto" && modMode != mcMod {
+			return fmt.Errorf("conflicting --mod %s and --modcod %s", modMode, *modcodFlag)
+		}
+		modMode = mcMod
+		codeRate = mcRate
+	}
 	device, err := parseDevice(*deviceFlag)
 	if err != nil {
 		return err
@@ -170,6 +195,9 @@ func runLive(args []string) error {
 	}
 	if *freq <= 0 {
 		return fmt.Errorf("--freq must be > 0")
+	}
+	if *symbolRate < 0 || (*symbolRate > 0 && *symbolRate > *rate) {
+		return fmt.Errorf("--symbol-rate must be 0 (auto) or in (0, --rate]")
 	}
 	bwHz := *bw
 	if bwHz == 0 {
@@ -217,7 +245,7 @@ func runLive(args []string) error {
 	if stream != nil {
 		defer stream.Stop()
 	}
-	m := newModel(cfg, *dir, tb, stream)
+	m := newModel(cfg, *dir, tb, stream, modMode, codeRate, *symbolRate)
 	m.rateExplicit = rateSet
 	if initErr != nil {
 		m.showConnectError(initErr)

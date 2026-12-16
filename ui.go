@@ -17,6 +17,7 @@ type viewMode int
 const (
 	modeLive viewMode = iota
 	modeCompare
+	modeConstellation
 )
 
 type tickMsg time.Time
@@ -44,49 +45,65 @@ type model struct {
 	lnaDB        float64
 	vgaDB        float64
 	amp          bool
+	modMode      string
+	codeRate     string
+	symbolRateHz float64
 
 	stream    *Stream
 	analyzer  *Analyzer
 	rawBuf    []byte
 	lastSeq   uint64
 	an        *Analysis
+	cons      *Constellation
 	streamErr string
 
 	status    string
 	statusErr bool
 
-	mode        viewMode
-	showLegend  bool
-	editingConn bool
-	connManual  bool
-	connItems   []ConnItem
-	connSel     int
-	uriInput    string
-	shapes      []ShapeEntry
-	sel         int
-	base        int
+	mode          viewMode
+	showLegend    bool
+	editingConn   bool
+	selectingCons bool
+	editingGain   bool
+	gainSel       int
+	origGainDB    *float64
+	origLNA       float64
+	origVGA       float64
+	origAmp       bool
+	consMenuRate  bool
+	consMenuSel   int
+	connManual    bool
+	connItems     []ConnItem
+	connSel       int
+	uriInput      string
+	shapes        []ShapeEntry
+	sel           int
+	base          int
 
 	width, height int
 }
 
-func newModel(cfg RadioConfig, dir string, trackBwHz float64, stream *Stream) *model {
+func newModel(cfg RadioConfig, dir string, trackBwHz float64, stream *Stream, modMode, codeRate string, symbolRateHz float64) *model {
 	return &model{
-		device:    cfg.Device,
-		uri:       cfg.URI,
-		toolsDir:  cfg.ToolsDir,
-		dir:       dir,
-		centerHz:  cfg.CenterHz,
-		stepHz:    1e6,
-		rateHz:    cfg.RateHz,
-		bwHz:      cfg.BwHz,
-		trackBwHz: trackBwHz,
-		gainDB:    cfg.GainDB,
-		lnaDB:     cfg.LNADB,
-		vgaDB:     cfg.VGADB,
-		amp:       cfg.Amp,
-		stream:    stream,
-		analyzer:  NewAnalyzer(fftSize),
-		status:    "starting... / запуск...",
+		device:       cfg.Device,
+		uri:          cfg.URI,
+		toolsDir:     cfg.ToolsDir,
+		dir:          dir,
+		centerHz:     cfg.CenterHz,
+		stepHz:       1e6,
+		rateHz:       cfg.RateHz,
+		bwHz:         cfg.BwHz,
+		trackBwHz:    trackBwHz,
+		gainDB:       cfg.GainDB,
+		lnaDB:        cfg.LNADB,
+		vgaDB:        cfg.VGADB,
+		amp:          cfg.Amp,
+		modMode:      modMode,
+		codeRate:     codeRate,
+		symbolRateHz: symbolRateHz,
+		stream:       stream,
+		analyzer:     NewAnalyzer(fftSize),
+		status:       "starting... / запуск...",
 	}
 }
 
@@ -122,7 +139,7 @@ func (m *model) tick() {
 		m.streamErr = errMsg
 		m.setStatus(errMsg, true)
 	}
-	if m.mode != modeLive {
+	if m.mode == modeCompare {
 		m.lastSeq = seq
 		return
 	}
@@ -130,6 +147,25 @@ func (m *model) tick() {
 		return
 	}
 	m.lastSeq = seq
+	if m.mode == modeConstellation {
+		cons, err := AnalyzeConstellation(m.rawBuf, m.rateHz, m.sampleFormat(), m.modMode, m.symbolRateHz)
+		if err != nil {
+			m.cons = nil
+			m.status = err.Error()
+			m.statusErr = true
+			return
+		}
+		m.cons = cons
+		if strings.HasPrefix(m.status, "starting") {
+			m.status = "constellation / созвездие"
+			m.statusErr = false
+		}
+		if m.streamErr != "" {
+			m.status = m.streamErr
+			m.statusErr = true
+		}
+		return
+	}
 	an, err := m.analyzer.AnalyzeRaw(m.rawBuf, m.rateHz, m.trackBwHz, m.sampleFormat())
 	if err != nil {
 		m.status = err.Error()
@@ -281,6 +317,42 @@ func (m *model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if m.editingGain {
+		m.handleGainKey(key)
+		return m, nil
+	}
+	if m.selectingCons {
+		switch key {
+		case "esc":
+			m.selectingCons = false
+			m.setStatus("selection cancelled / выбор отменён", false)
+		case "up", "k":
+			if m.consMenuSel > 0 {
+				m.consMenuSel--
+			}
+		case "down", "j":
+			if m.consMenuRate {
+				if m.consMenuSel < len(codeRateList)-1 {
+					m.consMenuSel++
+				}
+			} else if m.consMenuSel < len(constellationModeList)-1 {
+				m.consMenuSel++
+			}
+		case "enter":
+			if m.consMenuRate {
+				if m.consMenuSel >= 0 && m.consMenuSel < len(codeRateList) {
+					m.codeRate = codeRateList[m.consMenuSel]
+				}
+			} else if m.consMenuSel >= 0 && m.consMenuSel < len(constellationModeList) {
+				m.modMode = constellationModeList[m.consMenuSel]
+			}
+			m.selectingCons = false
+			m.cons = nil
+			m.lastSeq = 0
+			m.setStatus("constellation settings applied / настройки созвездия применены", false)
+		}
+		return m, nil
+	}
 	if key == "q" {
 		return m, tea.Quit
 	}
@@ -291,6 +363,21 @@ func (m *model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.showLegend {
 		if key == "esc" {
 			m.showLegend = false
+		}
+		return m, nil
+	}
+	if key == "g" {
+		m.openGainDialog()
+		return m, nil
+	}
+	if key == "p" {
+		if m.mode == modeConstellation {
+			m.mode = modeLive
+			m.setStatus("live view / спектр", false)
+		} else {
+			m.mode = modeConstellation
+			m.lastSeq = 0
+			m.setStatus("constellation view / созвездие", false)
 		}
 		return m, nil
 	}
@@ -307,10 +394,59 @@ func (m *model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.mode == modeLive {
 		m.handleLiveKey(key)
+	} else if m.mode == modeConstellation {
+		m.handleConstellationKey(key)
 	} else {
 		m.handleCompareKey(key)
 	}
 	return m, nil
+}
+
+func (m *model) handleConstellationKey(key string) {
+	switch key {
+	case "1":
+		m.stepHz = 1e3
+		m.setStatus("tuning step / шаг: 1 kHz", false)
+	case "2":
+		m.stepHz = 1e6
+		m.setStatus("tuning step / шаг: 1 MHz", false)
+	case "3":
+		m.stepHz = 10e6
+		m.setStatus("tuning step / шаг: 10 MHz", false)
+	case "left", "h":
+		m.tune(-m.stepHz)
+	case "right", "l":
+		m.tune(m.stepHz)
+	case "up":
+		m.cycleStep(1)
+	case "down":
+		m.cycleStep(-1)
+	case "m":
+		m.selectingCons = true
+		m.consMenuRate = false
+		m.consMenuSel = 0
+		for i, v := range constellationModeList {
+			if v == m.modMode {
+				m.consMenuSel = i
+			}
+		}
+		m.setStatus("select modulation / выберите модуляцию", false)
+	case "k":
+		m.selectingCons = true
+		m.consMenuRate = true
+		m.consMenuSel = 0
+		for i, v := range codeRateList {
+			if v == m.codeRate {
+				m.consMenuSel = i
+			}
+		}
+		m.setStatus("select FEC code rate / выберите код-рейт", false)
+	case "c":
+		m.openConnectDialog()
+		m.setStatus("select connection / выберите подключение", false)
+	case "u":
+		_ = m.connectInput(usbURI)
+	}
 }
 
 func (m *model) handleLiveKey(key string) {
@@ -394,6 +530,7 @@ func (m *model) tune(delta float64) {
 		next, err := startStream(cfg)
 		if err != nil {
 			m.an = nil
+			m.cons = nil
 			m.lastSeq = 0
 			m.setStatus("tune failed / ошибка настройки: "+err.Error(), true)
 			return
@@ -401,6 +538,7 @@ func (m *model) tune(delta float64) {
 		m.stream = next
 		m.centerHz = newHz
 		m.an = nil
+		m.cons = nil
 		m.lastSeq = 0
 		m.streamErr = ""
 		m.setStatus(fmt.Sprintf("center / центр: %.6f MHz", newHz/1e6), false)
@@ -412,6 +550,7 @@ func (m *model) tune(delta float64) {
 	}
 	m.centerHz = newHz
 	m.an = nil
+	m.cons = nil
 	m.lastSeq = 0
 	m.setStatus(fmt.Sprintf("center / центр: %.6f MHz", newHz/1e6), false)
 }
@@ -430,6 +569,7 @@ func (m *model) changeTrack(delta float64) {
 	}
 	m.trackBwHz = bw
 	m.an = nil
+	m.cons = nil
 	m.lastSeq = 0
 	m.setStatus(fmt.Sprintf("tracking BW / полоса: %.3f MHz", bw/1e6), false)
 }
@@ -500,6 +640,179 @@ func (m *model) handleCompareKey(key string) {
 	}
 }
 
+func (m *model) openGainDialog() {
+	m.editingGain = true
+	m.gainSel = 0
+	m.origGainDB = nil
+	if m.gainDB != nil {
+		v := *m.gainDB
+		m.origGainDB = &v
+	}
+	m.origLNA, m.origVGA, m.origAmp = m.lnaDB, m.vgaDB, m.amp
+	m.setStatus("gain settings / настройки усиления", false)
+}
+
+func (m *model) restoreGain() {
+	m.gainDB, m.lnaDB, m.vgaDB, m.amp = m.origGainDB, m.origLNA, m.origVGA, m.origAmp
+}
+
+func (m *model) gainRows() int {
+	if m.device == deviceHackrf {
+		return 3
+	}
+	return 1
+}
+
+func (m *model) resetGainDefaults() {
+	if m.device == deviceHackrf {
+		m.lnaDB, m.vgaDB, m.amp = 0, 0, false
+	} else {
+		m.gainDB = nil
+	}
+}
+
+func (m *model) adjustGain(dir int) {
+	if m.device == deviceHackrf {
+		switch m.gainSel {
+		case 0:
+			m.lnaDB = math.Min(40, math.Max(0, m.lnaDB+float64(dir*8)))
+		case 1:
+			m.vgaDB = math.Min(62, math.Max(0, m.vgaDB+float64(dir*2)))
+		case 2:
+			m.amp = !m.amp
+		}
+		return
+	}
+	cur := 20.0
+	if m.gainDB != nil {
+		cur = *m.gainDB
+	}
+	cur = math.Min(73, math.Max(0, cur+float64(dir)))
+	v := cur
+	m.gainDB = &v
+}
+
+func (m *model) applyGain() {
+	if m.device == deviceHackrf {
+		if m.stream != nil {
+			cfg := m.config()
+			m.stream.Stop()
+			m.stream = nil
+			next, err := startStream(cfg)
+			if err != nil {
+				m.an, m.cons = nil, nil
+				m.editingGain = false
+				m.lastSeq = 0
+				m.setStatus("gain failed / ошибка усиления: "+err.Error(), true)
+				return
+			}
+			m.stream = next
+			m.an, m.cons = nil, nil
+			m.lastSeq = 0
+			m.streamErr = ""
+		}
+	} else if err := setGain(m.config()); err != nil {
+		m.setStatus("gain failed / ошибка усиления: "+err.Error(), true)
+		return
+	} else {
+		m.an, m.cons = nil, nil
+		m.lastSeq = 0
+		m.streamErr = ""
+	}
+	m.editingGain = false
+	m.setStatus("gain applied / усиление применено", false)
+}
+
+func (m *model) handleGainKey(key string) {
+	switch key {
+	case "esc":
+		m.restoreGain()
+		m.editingGain = false
+		m.setStatus("gain cancelled / изменение усиления отменено", false)
+	case "up", "k":
+		if m.gainSel > 0 {
+			m.gainSel--
+		}
+	case "down", "j":
+		if m.gainSel < m.gainRows()-1 {
+			m.gainSel++
+		}
+	case "left", "h", "-", "_":
+		m.adjustGain(-1)
+	case "right", "l", "+", "=":
+		m.adjustGain(1)
+	case " ":
+		if m.device == deviceHackrf && m.gainSel == 2 {
+			m.amp = !m.amp
+		} else {
+			m.adjustGain(1)
+		}
+	case "a":
+		if m.device == deviceAntsdr {
+			m.gainDB = nil
+		}
+	case "d":
+		m.resetGainDefaults()
+	case "enter":
+		m.applyGain()
+	}
+}
+
+func (m *model) viewGain() string {
+	title := "GAIN / УСИЛЕНИЕ — ANTSDR E310"
+	device := "ANTSDR E310 (" + m.uri + ")"
+	if m.device == deviceHackrf {
+		device = "HackRF USB"
+	}
+	body := []string{styleDim.Render("Device/Устр.: " + device), ""}
+	footer := "↑/↓ select/выбор  ←/→ change/изм.  a auto/авто  d defaults/умолч.  Enter apply/прим.  Esc cancel/отм."
+	if m.device == deviceHackrf {
+		title = "GAIN / УСИЛЕНИЕ — HACKRF ONE"
+		amp := "off / выкл"
+		if m.amp {
+			amp = "on / вкл"
+		}
+		rows := []string{
+			fmt.Sprintf("LNA/МШУ: %.0f dB (0..40, step/шаг 8)", m.lnaDB),
+			fmt.Sprintf("VGA/ПЧ: %.0f dB (0..62, step/шаг 2)", m.vgaDB),
+			"AMP/УМ: " + amp,
+		}
+		for i, row := range rows {
+			if i == m.gainSel {
+				body = append(body, styleAccent.Render("> "+row))
+			} else {
+				body = append(body, "  "+row)
+			}
+		}
+		body = append(body, "",
+			"Applying restarts the HackRF stream / при применении поток HackRF перезапускается.",
+			"Defaults are 0 dB to avoid clipping on strong direct input / по умолчанию 0 дБ для сильного входа без клиппинга.",
+			"d resets defaults (LNA 0 / VGA 0 / AMP off) / сброс к значениям по умолчанию.")
+		footer = "↑/↓ select/выбор  ←/→ change/изм.  d defaults/умолч.  Enter apply/прим.  Esc cancel/отм."
+	} else {
+		val := "auto / авто (default/по умолчанию)"
+		if m.gainDB != nil {
+			val = fmt.Sprintf("%.1f dB (manual/вручную)", *m.gainDB)
+		}
+		row := "RX Gain/Усиление: " + val
+		if m.gainSel == 0 {
+			body = append(body, styleAccent.Render("> "+row))
+		} else {
+			body = append(body, "  "+row)
+		}
+		body = append(body, "",
+			"AD9361 single RX gain / единое усиление приёма AD9361: 0..73 dB, step/шаг 1 dB.",
+			"a restores automatic gain / возвращает автоматическое усиление.",
+			"d resets defaults (auto) / сброс к значению по умолчанию.")
+	}
+	lines := []string{m.frameBox(title, body, m.width)}
+	lines = append(lines, styleDim.Render(footer))
+	if m.height > 0 && len(lines) > m.height {
+		lines = lines[:m.height]
+	}
+	return strings.Join(lines, "\n")
+}
+
 func (m *model) View() string {
 	if m.width <= 0 || m.height <= 0 {
 		return "loading..."
@@ -507,11 +820,20 @@ func (m *model) View() string {
 	if m.editingConn {
 		return m.viewConnect()
 	}
+	if m.editingGain {
+		return m.viewGain()
+	}
+	if m.selectingCons {
+		return m.viewConsSelection()
+	}
 	if m.showLegend {
 		return m.viewLegend()
 	}
 	if m.mode == modeCompare {
 		return m.viewCompare()
+	}
+	if m.mode == modeConstellation {
+		return m.viewConstellation()
 	}
 	return m.viewLive()
 }
@@ -579,6 +901,7 @@ func (m *model) connectDevice(device, uri string) bool {
 		m.trackBwHz = m.rateHz
 	}
 	m.an = nil
+	m.cons = nil
 	m.lastSeq = 0
 	m.streamErr = ""
 	m.editingConn = false
@@ -651,6 +974,7 @@ func (m *model) viewLegend() string {
 		"  c — меню подключения: ↑/↓ выбор, Enter подключить, e ввести IP/URI, r повторный поиск",
 		"  Пункты: HackRF USB, ANTSDR Ethernet ip:192.168.1.10, USB RNDIS ip:192.168.2.1, Manual",
 		"  u — сразу USB RNDIS ANTSDR; Запуск HackRF: --device hackrf / --hackrf [--amp]",
+		"  g — меню усиления: HackRF LNA/VGA/AMP; ANTSDR RX Gain / gain menu",
 		"",
 		head("МЕТРИКИ / METRICS"),
 		"  Level/Уровень — peak PSD/пиковая плотность, dBFS/Hz; Noise/Шум — шумовой пол, dBFS/Hz",
@@ -665,10 +989,16 @@ func (m *model) viewLegend() string {
 		"  dR — разница R10; ShapeΔ — RMS разницы формы / shape RMS difference, дБ/dB",
 		"  график/chart — выбранный − базовый / selected − baseline; оранжевый вверх/синий вниз",
 		"",
+		head("СОЗВЕЗДИЕ / CONSTELLATION  (p)"),
+		"  p — звезда/constellation; m — меню модуляции / modulation menu (AUTO/BPSK/QPSK/8PSK)",
+		"  k — меню код-рейта / FEC code-rate menu (? → 1/4 → 1/3 → 2/5 → 1/2 → 2/3 → 3/4 → 4/5 → 5/6 → 8/9 → 9/10)",
+		"  точки/points — I/Q символов (RMS=1); EVM — ошибка; AUTO — автоопределение порядка PSK",
+		"  Код-рейт из созвездия не определяется; задайте вручную (k / --modcod, напр. qpsk-1/4)",
+		"",
 		head("КЛАВИШИ / KEYS"),
 		"  ←/→ h/l — частота/tune; ↑/↓ — шаг/step (live) / выбор/select (compare); -/+ — BW",
-		"  s — сохранить/save; Tab — live↔compare; r — обновить/reload; ? — легенда/legend",
-		"  Esc — закрыть/close; q — выход/quit",
+		"  s — сохранить/save; p — созвездие/constellation; Tab — live↔compare; g — усиление/gain",
+		"  r — обновить/reload; ? — легенда/legend; Esc — закрыть/close; q — выход/quit",
 	}
 	lines := []string{m.frameBox("ЛЕГЕНДА / LEGEND — МЕТРИКИ И ОБОЗНАЧЕНИЯ", body, m.width)}
 	lines = append(lines, styleDim.Render("? / Esc close legend / закрыть легенду   q quit / выход"))
@@ -1101,7 +1431,7 @@ func (m *model) viewLive() string {
 	metrics := m.frameBox("METRICS / МЕТРИКИ  (? = legend/легенда)", metricLines, w)
 
 	footer := styleDim.Render("←/→ tune/частота  [1] 1 kHz  [2] 1 MHz  [3] 10 MHz  ↑/↓ step/шаг  -/+ TrackBW/полоса") + "\n" +
-		styleDim.Render("s save/сохранить  c connect/подкл (menu)  u USB  Tab compare/сравнить  ? legend/легенда  q quit/выход")
+		styleDim.Render("s save/сохранить  c connect/подкл  u USB  g gain/усил.  p constellation/созвездие  Tab compare/сравнить  ? legend/легенда  q quit/выход")
 	status := styleDim.Render(m.status)
 	if m.statusErr {
 		status = styleBad.Render(m.status)
@@ -1117,6 +1447,207 @@ func (m *model) viewLive() string {
 		m.frameBox(title+"  ·  LIVE SPECTRUM / СПЕКТР", header, w),
 		chart,
 		metrics,
+		status,
+		footer,
+	}
+	return strings.Join(parts, "\n")
+}
+
+func (m *model) viewConsSelection() string {
+	title := "CONSTELLATION / СОЗВЕЗДИЕ — MODULATION / МОДУЛЯЦИЯ"
+	current := "AUTO"
+	if mod := modOrder(m.modMode); mod > 0 {
+		current = pskName(mod)
+	}
+	if m.consMenuRate {
+		title = "CONSTELLATION / СОЗВЕЗДИЕ — CODE RATE / КОД-РЕЙТ (FEC)"
+		current = "? / auto (not detected / не определяется)"
+		if m.codeRate != "" {
+			current = m.codeRate
+		}
+	}
+	body := []string{styleDim.Render("Current/Сейчас: " + current), ""}
+	if m.consMenuRate {
+		for i, rate := range codeRateList {
+			label := "? / auto (unknown / неизвестно)"
+			if rate != "" {
+				label = rate
+			}
+			if i == m.consMenuSel {
+				body = append(body, styleAccent.Render("> "+label))
+			} else {
+				body = append(body, "  "+label)
+			}
+		}
+		body = append(body, "", "FEC code rate is not detected from the constellation; it is a manual modcod label.",
+			"Код-рейт FEC не определяется по созвездию; это ручная метка модкода.")
+	} else {
+		labels := []string{
+			"AUTO — auto-detect / автоопределение (BPSK/QPSK/8PSK)",
+			"BPSK (2-PSK)",
+			"QPSK (4-PSK)",
+			"8PSK",
+		}
+		for i, label := range labels {
+			if i == m.consMenuSel {
+				body = append(body, styleAccent.Render("> "+label))
+			} else {
+				body = append(body, "  "+label)
+			}
+		}
+		body = append(body, "", "AUTO evaluates BPSK, QPSK and 8PSK; manual selection fixes the constellation order.",
+			"AUTO проверяет BPSK, QPSK и 8PSK; ручной выбор фиксирует порядок созвездия.")
+	}
+	lines := []string{m.frameBox(title, body, m.width)}
+	lines = append(lines, styleDim.Render("↑/↓ (j/k) — select/выбор   Enter — apply/применить   Esc — cancel/отмена"))
+	if m.height > 0 && len(lines) > m.height {
+		lines = lines[:m.height]
+	}
+	return strings.Join(lines, "\n")
+}
+
+func renderConstellation(c *Constellation, innerW, innerH int) []string {
+	if c == nil || len(c.Points) == 0 {
+		return []string{"waiting for IQ / ждём IQ..."}
+	}
+	margin := 7
+	rows := innerH
+	if rows < 4 {
+		rows = 4
+	}
+	availCols := innerW - margin
+	cols := availCols
+	if cols > rows*2 {
+		cols = rows * 2
+	}
+	if cols < 8 {
+		cols = 8
+	}
+	leftPad := 0
+	if availCols > cols {
+		leftPad = (availCols - cols) / 2
+	}
+	dotsW, dotsH := cols*2, rows*4
+	lim := 1.5
+	masks := make([][]uint8, rows)
+	for r := range masks {
+		masks[r] = make([]uint8, cols)
+	}
+	dotBits := [2][4]uint8{
+		{0x01, 0x02, 0x04, 0x40},
+		{0x08, 0x10, 0x20, 0x80},
+	}
+	for _, p := range c.Points {
+		x := real(p) / lim
+		y := imag(p) / lim
+		if x < -1 || x > 1 || y < -1 || y > 1 {
+			continue
+		}
+		dx := int(math.Round((x + 1) * 0.5 * float64(dotsW-1)))
+		dy := int(math.Round((1 - y) * 0.5 * float64(dotsH-1)))
+		dx = clampInt(dx, 0, dotsW-1)
+		dy = clampInt(dy, 0, dotsH-1)
+		masks[dy/4][dx/2] |= dotBits[dx&1][dy&3]
+	}
+	lines := make([]string, 0, rows+1)
+	for r := range rows {
+		label := "      │"
+		switch {
+		case r == 0:
+			label = fmt.Sprintf("%+5.1f │", lim)
+		case r == rows/2:
+			label = "   0.0 │"
+		case r == rows-1:
+			label = fmt.Sprintf("%+5.1f │", -lim)
+		}
+		var sb strings.Builder
+		for col := range cols {
+			ch := ' '
+			if mask := masks[r][col]; mask != 0 {
+				ch = rune(0x2800 + int(mask))
+			}
+			sb.WriteRune(ch)
+		}
+		lines = append(lines, styleDim.Render(label)+strings.Repeat(" ", leftPad)+styleAccent.Render(sb.String()))
+	}
+	lines = append(lines, styleDim.Render(fmt.Sprintf("%s└ I → (+/-%.1f, Q ↑)", strings.Repeat(" ", margin+leftPad), lim)))
+	return lines
+}
+
+func (m *model) viewConstellation() string {
+	w := m.width
+	inner := maxInt(24, w-4)
+	var header []string
+	header = append(header, fmt.Sprintf("Center/Центр %-14s  Step/Шаг %-7s  TrackBW/Полоса %-9s  Rate %-10s",
+		fmt.Sprintf("%.6f MHz", m.centerHz/1e6), tuneStepLabel(m.stepHz),
+		fmt.Sprintf("%.3f MHz", m.trackBwHz/1e6), fmt.Sprintf("%.2f MS/s", m.rateHz/1e6)))
+	state := ""
+	if m.streamErr != "" {
+		state = styleBad.Render("● STREAM ERROR / ошибка потока")
+	} else if m.cons == nil {
+		state = styleAccent.Render("◌ waiting for components / ждём компоненты")
+	} else {
+		state = styleGood.Render("● streaming / поток")
+	}
+	gainText := "unchanged / без изменений"
+	if m.gainDB != nil {
+		gainText = fmt.Sprintf("%.1f dB", *m.gainDB)
+	}
+	deviceLine := fmt.Sprintf("URI %s  Gain/Усил. %s", m.uri, gainText)
+	if m.device == deviceHackrf {
+		ampText := "off"
+		if m.amp {
+			ampText = "on"
+		}
+		deviceLine = fmt.Sprintf("Device/Устр. HackRF USB  LNA/МШУ %.0f dB  VGA/ПЧ %.0f dB  AMP/УМ %s", m.lnaDB, m.vgaDB, ampText)
+	}
+	header = append(header, state+"  "+styleDim.Render(deviceLine))
+
+	var infoLines []string
+	if m.cons == nil {
+		infoLines = []string{styleDim.Render("No constellation yet / нет созвездия — waiting for IQ / ждём IQ...")}
+	} else {
+		c := m.cons
+		modText := "AUTO"
+		if c.Auto {
+			modText = fmt.Sprintf("%s (auto/авто %.0f%%)", pskName(c.Order), c.Confidence*100)
+		} else {
+			modText = fmt.Sprintf("%s (manual/вручную)", pskName(c.Order))
+		}
+		modcod := constellationModcodText(m.modMode, m.codeRate, c)
+		rateSrc := "auto/авто"
+		if !c.RateAuto {
+			rateSrc = "manual/вручную"
+		}
+		if c.Direct {
+			rateSrc += ", raw/напрямую"
+		}
+		infoLines = append(infoLines,
+			fmt.Sprintf("Mod/Модуляция: %-25s Modcod/Модкод: %s", modText, modcod),
+			fmt.Sprintf("Symbol rate/Симв. скор.: %.6f MS/s (%s)  SPS %.2f  Offset/Сдвиг %+.3f kHz",
+				c.SymbolRateHz/1e6, rateSrc, c.Sps, c.OffsetHz/1e3),
+			fmt.Sprintf("EVM %.2f%%  Rel/Отн. %.3f  M %d  Points/Точек %d",
+				c.Evm*100, c.RelErr, c.Order, len(c.Points)))
+	}
+	chartH := clampInt(m.height-15, 6, 26)
+	chartBody := renderConstellation(m.cons, inner, chartH)
+	chart := m.frameBox("CONSTELLATION / СОЗВЕЗДИЕ  I→ Q↑  ±1.5 (RMS=1)", chartBody, w)
+	info := m.frameBox("MODULATION / МОДУЛЯЦИЯ  (? = legend/легенда)", infoLines, w)
+
+	status := styleDim.Render(m.status)
+	if m.statusErr {
+		status = styleBad.Render(m.status)
+	}
+	footer := styleDim.Render("←/→ tune/частота  [1] 1 kHz  [2] 1 MHz  [3] 10 MHz  ↑/↓ step/шаг") + "\n" +
+		styleDim.Render("m mod/меню модуляции  k FEC/меню код-рейта  c connect/подкл  u USB  g gain/усил.  p live/спектр  ? legend/легенда  q quit/выход")
+	title := "ANTSDR E310"
+	if m.device == deviceHackrf {
+		title = "HACKRF ONE"
+	}
+	parts := []string{
+		m.frameBox(title+"  ·  CONSTELLATION / СОЗВЕЗДИЕ", header, w),
+		info,
+		chart,
 		status,
 		footer,
 	}
