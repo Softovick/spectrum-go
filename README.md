@@ -65,6 +65,7 @@ Without connection flags the utility checks for HackRF via `hackrf_info`, then t
 | `s` | save signal shape |
 | `p` | constellation view (Braille I/Q scatter, Quality %, EVM, SNR, manual modulation and mismatch hint) |
 | `m` / `k` | modulation menu (`BPSK/QPSK/8PSK/16APSK/32APSK/CW`) / FEC code-rate label menu |
+| `n` | symbol rate (channel width) in MHz, e.g. `3`; `0`/`auto` = auto; `--symbol-rate` |
 | `[` / `]` | analysis refresh interval −/+ 100 ms (100..10000 ms) |
 | `c` / `u` | connection menu / ANTSDR USB RNDIS `ip:192.168.2.1` |
 | `Tab` | switch live / compare |

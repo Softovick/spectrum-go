@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,6 +49,7 @@ type model struct {
 	modMode      string
 	codeRate     string
 	symbolRateHz float64
+	symInput     string
 	refreshMS    int
 
 	stream    *Stream
@@ -66,6 +68,7 @@ type model struct {
 	editingConn   bool
 	selectingCons bool
 	editingGain   bool
+	editingSym    bool
 	gainSel       int
 	origGainDB    *float64
 	origLNA       float64
@@ -345,6 +348,10 @@ func (m *model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.handleGainKey(key)
 		return m, nil
 	}
+	if m.editingSym {
+		m.handleSymKey(key)
+		return m, nil
+	}
 	if m.selectingCons {
 		switch key {
 		case "esc":
@@ -400,6 +407,10 @@ func (m *model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	if key == "g" {
 		m.openGainDialog()
+		return m, nil
+	}
+	if key == "n" && m.mode == modeConstellation {
+		m.openSymDialog()
 		return m, nil
 	}
 	if key == "p" {
@@ -672,6 +683,92 @@ func (m *model) handleCompareKey(key string) {
 	}
 }
 
+func (m *model) openSymDialog() {
+	m.editingSym = true
+	m.symInput = ""
+	if m.symbolRateHz > 0 {
+		m.symInput = fmt.Sprintf("%g", m.symbolRateHz/1e6)
+	}
+	m.setStatus("symbol rate / символьная скорость", false)
+}
+
+func (m *model) handleSymKey(key string) {
+	switch key {
+	case "esc":
+		m.editingSym = false
+		m.setStatus("symbol rate cancelled / символьная скорость отменена", false)
+	case "backspace":
+		r := []rune(m.symInput)
+		if len(r) > 0 {
+			m.symInput = string(r[:len(r)-1])
+		}
+	case "ctrl+u":
+		m.symInput = ""
+	case "enter":
+		raw := strings.TrimSpace(m.symInput)
+		lower := strings.ToLower(raw)
+		if raw == "" || lower == "0" || lower == "auto" {
+			m.symbolRateHz = 0
+			m.editingSym = false
+			m.cons = nil
+			m.lastSeq = 0
+			m.setStatus("symbol rate: auto / авто", false)
+			return
+		}
+		if strings.HasSuffix(lower, "ms/s") {
+			lower = strings.TrimSuffix(lower, "ms/s")
+		} else if strings.HasSuffix(lower, "msps") {
+			lower = strings.TrimSuffix(lower, "msps")
+		} else if strings.HasSuffix(lower, "mhz") {
+			lower = strings.TrimSuffix(lower, "mhz")
+		}
+		val, err := strconv.ParseFloat(lower, 64)
+		if err != nil || val <= 0 || math.IsNaN(val) || math.IsInf(val, 0) {
+			m.setStatus("invalid symbol rate (MHz, e.g. 3 or 3.0) / некорректная скорость", true)
+			return
+		}
+		hz := val * 1e6
+		if hz > m.rateHz {
+			m.setStatus("symbol rate must be in (0, sample rate] / скорость не выше частоты выборки", true)
+			return
+		}
+		m.symbolRateHz = hz
+		m.editingSym = false
+		m.cons = nil
+		m.lastSeq = 0
+		m.setStatus(fmt.Sprintf("symbol rate: %.6f MS/s / символьная скорость", hz/1e6), false)
+	default:
+		if len(key) == 1 && key[0] >= 32 && key[0] < 127 {
+			m.symInput += key
+		}
+	}
+}
+
+func (m *model) viewSym() string {
+	title := "CONSTELLATION / СОЗВЕЗДИЕ — SYMBOL RATE / СИМВОЛЬНАЯ СКОРОСТЬ"
+	cur := "auto / авто"
+	if m.symbolRateHz > 0 {
+		cur = fmt.Sprintf("%.6f MS/s (manual/вручную)", m.symbolRateHz/1e6)
+	}
+	body := []string{
+		styleDim.Render("Current/Сейчас: " + cur),
+		styleDim.Render("Sample rate/Частота выборки: " + humanFreq(m.rateHz)),
+		"",
+		styleAccent.Render("> " + m.symInput),
+		"",
+		"Enter in MHz, e.g. 3 or 3.0 (3 MS/s); 0 or auto = auto-detect / автоопределение.",
+		"Ввод в МГц, напр. 3 или 3.0 (3 МС/с); 0 или auto — автоопределение.",
+		"Channel bandwidth/ширина канала — PULSES/ИМПУЛЬСЫ: -/+ TrackBW/полоса (live).",
+		"",
+		"Enter apply/прим.  Esc cancel/отм.  Backspace del",
+	}
+	lines := []string{m.frameBox(title, body, m.width)}
+	if m.height > 0 && len(lines) > m.height {
+		lines = lines[:m.height]
+	}
+	return strings.Join(lines, "\n")
+}
+
 func (m *model) openGainDialog() {
 	m.editingGain = true
 	m.gainSel = 0
@@ -855,6 +952,9 @@ func (m *model) View() string {
 	if m.editingGain {
 		return m.viewGain()
 	}
+	if m.editingSym {
+		return m.viewSym()
+	}
 	if m.selectingCons {
 		return m.viewConsSelection()
 	}
@@ -1024,6 +1124,7 @@ func (m *model) viewLegend() string {
 		head("СОЗВЕЗДИЕ / CONSTELLATION  (p)"),
 		"  p — звезда/constellation; m — меню модуляции / modulation menu (BPSK/QPSK/8PSK/16APSK/32APSK/CW)",
 		"  k — меню код-рейта / FEC code-rate menu (? → 1/4 → 1/3 → 2/5 → 1/2 → 2/3 → 3/4 → 4/5 → 5/6 → 8/9 → 9/10)",
+		"  n — символьная скорость (ширина канала) в МГц / symbol rate in MHz; 0/auto = авто; --symbol-rate",
 		"  manual modulation / ручной выбор; Hint/Подсказка — colored blinking hint if another modulation fits better",
 		"  Quality/Качество — 0..100% (higher=better; lowered on mismatch); EVM lower=better; SNR/ОСШ from EVM, dB",
 		"  CW — немодулированная несущая (однотонная линия, без символьной скорости / single carrier)",
@@ -1694,7 +1795,7 @@ func (m *model) viewConstellation() string {
 		status = styleBad.Render(m.status)
 	}
 	footer := styleDim.Render(fmt.Sprintf("←/→ tune/частота  [1] 1 kHz  [2] 1 MHz  [3] 10 MHz  ↑/↓ step/шаг  [ ] poll/опрос %d ms", m.refreshMS)) + "\n" +
-		styleDim.Render("m mod/модул.  k FEC/код-рейт  c conn/подкл  u USB  g gain/усил  p live/спектр  ? legend/легенда  q quit/выход")
+		styleDim.Render("m mod/модул.  k FEC/код-рейт  n symbol rate/симв. скор.  c conn/подкл  u USB  g gain/усил  p live/спектр  ? legend/легенда  q quit/выход")
 	title := "ANTSDR E310"
 	if m.device == deviceHackrf {
 		title = "HACKRF ONE"

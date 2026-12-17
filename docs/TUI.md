@@ -114,6 +114,7 @@ At the bottom are the current frame metrics and control hints:
 | `g` | gain menu: HackRF `LNA`/`VGA`/`AMP`; ANTSDR manual `RX Gain` (`a` restores auto) |
 | `p` | constellation view (auto BPSK/QPSK/8PSK/16APSK/32APSK/CW; press again for live) |
 | `m` / `k` | modulation `AUTO/BPSK/QPSK/8PSK/16APSK/32APSK/CW` / FEC code-rate label |
+| `n` | symbol rate (channel width) in MHz, e.g. `3`; `0`/`auto` = auto; `--symbol-rate` |
 | `[` / `]` | analysis refresh interval −/+ 100 ms (100..10000 ms) |
 | `c` | change connection (enter `hackrf` or ANTSDR IP/URI) |
 | `u` | quickly switch to ANTSDR USB RNDIS `ip:192.168.2.1` |
