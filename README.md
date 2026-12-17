@@ -12,17 +12,38 @@ Terminal spectrum analyzer for **ANTSDR E310** (libiio over IP/USB) and **HackRF
 
 ## Build
 
+Static builds (Linux amd64, Linux arm64, Windows amd64):
+
 ```sh
-CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buildid=' -o spectrum-go .
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buildid=' -o spectrum-go.exe .
+make build-all
+# outputs: spectrum-go, spectrum-go-arm64, spectrum-go.exe
+make build VERSION=0.1.0
 ```
 
-Or use the Makefile: `make build` (Linux), `make build-windows` (Windows), `make test`, `make fmt`, `make clean`.
+Manual single-target build:
+
+```sh
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags '-s -w -buildid= -X main.version=0.1.0' -o spectrum-go .
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags '-s -w -buildid= -X main.version=0.1.0' -o spectrum-go-arm64 .
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buildid= -X main.version=0.1.0' -o spectrum-go.exe .
+```
+
+`--version` prints the build version.
+
+## Releases
+
+Pushing a tag `vX.Y.Z` triggers `.github/workflows/release.yml`, which builds static Linux amd64, Linux arm64 and Windows amd64 binaries and attaches them to the GitHub Release. Locally:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
 
 ## Run
 
 ```sh
 ./spectrum-go                      # auto-detect HackRF, fall back to ANTSDR ip:192.168.1.10
+./spectrum-go --version            # print version
 ./spectrum-go --freq 950e6 --gain 20
 ./spectrum-go --hackrf --rate 10e6 --freq 950e6 --lna 0 --vga 0
 ./spectrum-go --mod 8psk --symbol-rate 0      # manual modulation (default qpsk); press p for constellation
@@ -59,6 +80,10 @@ Constellation view uses automatic symbol-rate and timing recovery by default; pa
 ```sh
 go test ./...
 ```
+
+## License
+
+Licensed under either of MIT (`LICENSE-MIT`) or Apache-2.0 (`LICENSE-APACHE`) at your option.
 
 ## Documentation
 

@@ -12,17 +12,38 @@
 
 ## Сборка
 
+Статические сборки (Linux amd64, Linux arm64, Windows amd64):
+
 ```sh
-CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buildid=' -o spectrum-go .
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buildid=' -o spectrum-go.exe .
+make build-all
+# файлы: spectrum-go, spectrum-go-arm64, spectrum-go.exe
+make build VERSION=0.1.0
 ```
 
-Или через Makefile: `make build` (Linux), `make build-windows` (Windows), `make test`, `make fmt`, `make clean`.
+Ручная сборка под одну платформу:
+
+```sh
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags '-s -w -buildid= -X main.version=0.1.0' -o spectrum-go .
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags '-s -w -buildid= -X main.version=0.1.0' -o spectrum-go-arm64 .
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buildid= -X main.version=0.1.0' -o spectrum-go.exe .
+```
+
+`--version` печатает версию сборки.
+
+## Релизы
+
+Пуш тега `vX.Y.Z` запускает `.github/workflows/release.yml`, который собирает статические бинарники Linux amd64, Linux arm64 и Windows amd64 и прикрепляет их к GitHub Release. Локально:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
 
 ## Запуск
 
 ```sh
 ./spectrum-go                      # автоопределение HackRF, иначе ANTSDR ip:192.168.1.10
+./spectrum-go --version            # версия сборки
 ./spectrum-go --freq 950e6 --gain 20
 ./spectrum-go --hackrf --rate 10e6 --freq 950e6 --lna 0 --vga 0
 ./spectrum-go --mod 8psk --symbol-rate 0      # ручной выбор модуляции (по умолчанию qpsk); p — созвездие
@@ -59,6 +80,10 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buil
 ```sh
 go test ./...
 ```
+
+## Лицензия
+
+Лицензировано на условиях MIT (`LICENSE-MIT`) или Apache-2.0 (`LICENSE-APACHE`) на выбор.
 
 ## Документация
 

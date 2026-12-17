@@ -14,7 +14,13 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
+var version = "0.1.0"
+
 func main() {
+	if len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "-version" || os.Args[1] == "version") {
+		fmt.Printf("spectrum-go %s\n", version)
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "compare" {
 		if err := runCompare(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
@@ -131,7 +137,7 @@ func runLive(args []string) error {
 	dir := fs.String("dir", ".", "directory for saved shape files and comparison")
 	toolsDir := fs.String("tools-dir", "", "directory containing iio_readdev/iio_attr/hackrf_transfer (default: PATH)")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "Usage: spectrum-go [live] [flags]\n       spectrum-go compare [--dir DIR] [files...]\n\n")
+		fmt.Fprintf(fs.Output(), "Usage: spectrum-go [live] [flags]\n       spectrum-go compare [--dir DIR] [files...]\n       spectrum-go --version\n\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {

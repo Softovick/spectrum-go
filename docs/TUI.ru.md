@@ -269,11 +269,13 @@ GOOS=windows GOARCH=amd64 go build -o spectrum-go.exe .
 
 ## Сборка
 
+Статические сборки для Linux amd64, Linux arm64 и Windows amd64:
+
 ```sh
-CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buildid=' -o spectrum-go .
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buildid=' -o spectrum-go.exe .
+make build-all VERSION=0.1.0
+# файлы: spectrum-go, spectrum-go-arm64, spectrum-go.exe
 ```
 
-Или через Makefile: `make build`, `make build-windows`, `make test`, `make fmt`, `make clean`.
+Также доступны `make build`, `make build-linux-arm64`, `make build-windows`, `make test`, `make fmt`, `make clean`. `--version` печатает версию сборки. Пуш тега `v*` запускает `.github/workflows/release.yml` и публикует статические бинарники в GitHub Release.
 
 Для работы нужны `iio_attr` и `iio_readdev` из libiio; на Linux они уже установлены в системе. `hackrf_info` и `hackrf_transfer` входят в пакет `hackrf` / `hackrf-tools`.

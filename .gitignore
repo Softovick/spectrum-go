@@ -1,3 +1,4 @@
 # Local build output
 /spectrum-go
+/spectrum-go-arm64
 /spectrum-go.exe

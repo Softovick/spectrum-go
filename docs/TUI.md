@@ -269,11 +269,13 @@ Diagram: synthetic RRC with `Rs = 5 MHz`, `α = 0.20` and `α = 0.35`. Changing 
 
 ## Build
 
+Static builds for Linux amd64, Linux arm64 and Windows amd64:
+
 ```sh
-CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buildid=' -o spectrum-go .
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buildid=' -o spectrum-go.exe .
+make build-all VERSION=0.1.0
+# outputs: spectrum-go, spectrum-go-arm64, spectrum-go.exe
 ```
 
-Or use the Makefile: `make build`, `make build-windows`, `make test`, `make fmt`, `make clean`.
+`make build`, `make build-linux-arm64`, `make build-windows`, `make test`, `make fmt`, `make clean` are also available. `--version` prints the build version. Pushing a tag `v*` runs `.github/workflows/release.yml` and publishes static binaries in a GitHub Release.
 
 Requires `iio_attr` and `iio_readdev` from libiio; on Linux they are already installed in the system. `hackrf_info` and `hackrf_transfer` come from the `hackrf` / `hackrf-tools` package.
