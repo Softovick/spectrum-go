@@ -464,6 +464,10 @@ func (m *model) handleConstellationKey(key string) {
 		m.cycleStep(1)
 	case "down":
 		m.cycleStep(-1)
+	case "-", "_":
+		m.changeTrack(-1e6)
+	case "+", "=":
+		m.changeTrack(1e6)
 	case "m":
 		m.selectingCons = true
 		m.consMenuRate = false
@@ -1125,6 +1129,7 @@ func (m *model) viewLegend() string {
 		"  p — звезда/constellation; m — меню модуляции / modulation menu (BPSK/QPSK/8PSK/16APSK/32APSK/CW)",
 		"  k — меню код-рейта / FEC code-rate menu (? → 1/4 → 1/3 → 2/5 → 1/2 → 2/3 → 3/4 → 4/5 → 5/6 → 8/9 → 9/10)",
 		"  n — символьная скорость (ширина канала) в МГц / symbol rate in MHz; 0/auto = авто; --symbol-rate",
+		"  -/+ — полоса анализа TrackBW (работает в live и в созвездии) / tracking bandwidth, live and constellation",
 		"  manual modulation / ручной выбор; Hint/Подсказка — colored blinking hint if another modulation fits better",
 		"  Quality/Качество — 0..100% (higher=better; lowered on mismatch); EVM lower=better; SNR/ОСШ from EVM, dB",
 		"  CW — немодулированная несущая (однотонная линия, без символьной скорости / single carrier)",
@@ -1795,7 +1800,7 @@ func (m *model) viewConstellation() string {
 		status = styleBad.Render(m.status)
 	}
 	footer := styleDim.Render(fmt.Sprintf("←/→ tune/частота  [1] 1 kHz  [2] 1 MHz  [3] 10 MHz  ↑/↓ step/шаг  [ ] poll/опрос %d ms", m.refreshMS)) + "\n" +
-		styleDim.Render("m mod/модул.  k FEC/код-рейт  n symbol rate/симв. скор.  c conn/подкл  u USB  g gain/усил  p live/спектр  ? legend/легенда  q quit/выход")
+		styleDim.Render("m mod/модул.  k FEC/код-рейт  n symbol rate/симв. скор.  -/+ TrackBW/полоса  c conn/подкл  u USB  g gain/усил  p live/спектр  ? legend/легенда  q quit/выход")
 	title := "ANTSDR E310"
 	if m.device == deviceHackrf {
 		title = "HACKRF ONE"
