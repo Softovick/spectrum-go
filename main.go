@@ -110,7 +110,7 @@ func maybePause() {
 }
 
 func runLive(args []string) error {
-	fs := flag.NewFlagSet("antsdr-tui", flag.ContinueOnError)
+	fs := flag.NewFlagSet("spectrum-go", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	deviceFlag := fs.String("device", deviceAntsdr, "radio backend: antsdr or hackrf")
 	hackrf := fs.Bool("hackrf", false, "use HackRF USB backend (same as --device hackrf)")
@@ -124,13 +124,14 @@ func runLive(args []string) error {
 	lna := fs.Float64("lna", 0, "HackRF RX LNA gain, dB (0..40, step 8)")
 	vga := fs.Float64("vga", 0, "HackRF RX VGA gain, dB (0..62, step 2)")
 	amp := fs.Bool("amp", false, "enable HackRF RF amplifier")
-	modFlag := fs.String("mod", "auto", "constellation PSK modulation: auto, bpsk, qpsk or 8psk")
+	modFlag := fs.String("mod", "qpsk", "constellation modulation: bpsk, qpsk, 8psk, 16apsk, 32apsk or cw")
 	modcodFlag := fs.String("modcod", "auto", "optional modcod MOD-RATE (e.g. qpsk-1/4) for constellation view")
-	symbolRate := fs.Float64("symbol-rate", 0, "PSK symbol rate Hz for constellation view (0 = auto)")
+	symbolRate := fs.Float64("symbol-rate", 0, "symbol rate Hz for constellation view (0 = auto)")
+	refreshMs := fs.Int("refresh-ms", 250, "TUI analysis refresh interval, ms (100..10000)")
 	dir := fs.String("dir", ".", "directory for saved shape files and comparison")
 	toolsDir := fs.String("tools-dir", "", "directory containing iio_readdev/iio_attr/hackrf_transfer (default: PATH)")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "Usage: antsdr-tui [live] [flags]\n       antsdr-tui compare [--dir DIR] [files...]\n\n")
+		fmt.Fprintf(fs.Output(), "Usage: spectrum-go [live] [flags]\n       spectrum-go compare [--dir DIR] [files...]\n\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -168,7 +169,7 @@ func runLive(args []string) error {
 		if err != nil {
 			return err
 		}
-		if modExplicit && modMode != "auto" && modMode != mcMod {
+		if modExplicit && modMode != mcMod {
 			return fmt.Errorf("conflicting --mod %s and --modcod %s", modMode, *modcodFlag)
 		}
 		modMode = mcMod
@@ -198,6 +199,9 @@ func runLive(args []string) error {
 	}
 	if *symbolRate < 0 || (*symbolRate > 0 && *symbolRate > *rate) {
 		return fmt.Errorf("--symbol-rate must be 0 (auto) or in (0, --rate]")
+	}
+	if *refreshMs < 100 || *refreshMs > 10000 {
+		return fmt.Errorf("--refresh-ms must be in 100..10000")
 	}
 	bwHz := *bw
 	if bwHz == 0 {
@@ -245,7 +249,7 @@ func runLive(args []string) error {
 	if stream != nil {
 		defer stream.Stop()
 	}
-	m := newModel(cfg, *dir, tb, stream, modMode, codeRate, *symbolRate)
+	m := newModel(cfg, *dir, tb, stream, modMode, codeRate, *symbolRate, *refreshMs)
 	m.rateExplicit = rateSet
 	if initErr != nil {
 		m.showConnectError(initErr)
@@ -260,7 +264,7 @@ func runCompare(args []string) error {
 	fs.SetOutput(os.Stderr)
 	dir := fs.String("dir", ".", "directory to scan for saved shapes when no files are given")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "Usage: antsdr-tui compare [--dir DIR] [file.json ...]\n\n")
+		fmt.Fprintf(fs.Output(), "Usage: spectrum-go compare [--dir DIR] [file.json ...]\n\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {

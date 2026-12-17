@@ -48,6 +48,7 @@ type model struct {
 	modMode      string
 	codeRate     string
 	symbolRateHz float64
+	refreshMS    int
 
 	stream    *Stream
 	analyzer  *Analyzer
@@ -83,7 +84,7 @@ type model struct {
 	width, height int
 }
 
-func newModel(cfg RadioConfig, dir string, trackBwHz float64, stream *Stream, modMode, codeRate string, symbolRateHz float64) *model {
+func newModel(cfg RadioConfig, dir string, trackBwHz float64, stream *Stream, modMode, codeRate string, symbolRateHz float64, refreshMS int) *model {
 	return &model{
 		device:       cfg.Device,
 		uri:          cfg.URI,
@@ -101,18 +102,41 @@ func newModel(cfg RadioConfig, dir string, trackBwHz float64, stream *Stream, mo
 		modMode:      modMode,
 		codeRate:     codeRate,
 		symbolRateHz: symbolRateHz,
+		refreshMS:    refreshMS,
 		stream:       stream,
 		analyzer:     NewAnalyzer(fftSize),
 		status:       "starting... / запуск...",
 	}
 }
 
-func tickCmd() tea.Cmd {
-	return tea.Tick(120*time.Millisecond, func(t time.Time) tea.Msg { return tickMsg(t) })
+func (m *model) refreshInterval() time.Duration {
+	ms := m.refreshMS
+	if ms < 100 {
+		ms = 100
+	}
+	if ms > 10000 {
+		ms = 10000
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
+func (m *model) adjustRefresh(delta int) {
+	m.refreshMS += delta
+	if m.refreshMS < 100 {
+		m.refreshMS = 100
+	}
+	if m.refreshMS > 10000 {
+		m.refreshMS = 10000
+	}
+	m.setStatus(fmt.Sprintf("poll/опрос: %d ms", m.refreshMS), false)
+}
+
+func tickCmd(d time.Duration) tea.Cmd {
+	return tea.Tick(d, func(t time.Time) tea.Msg { return tickMsg(t) })
 }
 
 func (m *model) Init() tea.Cmd {
-	return tickCmd()
+	return tickCmd(m.refreshInterval())
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -122,7 +146,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tickMsg:
 		m.tick()
-		return m, tickCmd()
+		return m, tickCmd(m.refreshInterval())
 	case tea.KeyMsg:
 		return m.handleKey(msg)
 	}
@@ -364,6 +388,14 @@ func (m *model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if key == "esc" {
 			m.showLegend = false
 		}
+		return m, nil
+	}
+	if key == "[" {
+		m.adjustRefresh(-100)
+		return m, nil
+	}
+	if key == "]" {
+		m.adjustRefresh(100)
 		return m, nil
 	}
 	if key == "g" {
@@ -990,10 +1022,13 @@ func (m *model) viewLegend() string {
 		"  график/chart — выбранный − базовый / selected − baseline; оранжевый вверх/синий вниз",
 		"",
 		head("СОЗВЕЗДИЕ / CONSTELLATION  (p)"),
-		"  p — звезда/constellation; m — меню модуляции / modulation menu (AUTO/BPSK/QPSK/8PSK)",
+		"  p — звезда/constellation; m — меню модуляции / modulation menu (BPSK/QPSK/8PSK/16APSK/32APSK/CW)",
 		"  k — меню код-рейта / FEC code-rate menu (? → 1/4 → 1/3 → 2/5 → 1/2 → 2/3 → 3/4 → 4/5 → 5/6 → 8/9 → 9/10)",
-		"  точки/points — I/Q символов (RMS=1); EVM — ошибка; AUTO — автоопределение порядка PSK",
-		"  Код-рейт из созвездия не определяется; задайте вручную (k / --modcod, напр. qpsk-1/4)",
+		"  manual modulation / ручной выбор; Hint/Подсказка — colored blinking hint if another modulation fits better",
+		"  Quality/Качество — 0..100% (higher=better; lowered on mismatch); EVM lower=better; SNR/ОСШ from EVM, dB",
+		"  CW — немодулированная несущая (однотонная линия, без символьной скорости / single carrier)",
+		"  Код-рейт FEC не меняет форму звезды и не определяется по ней; задайте вручную (k / --modcod, напр. qpsk-1/4)",
+		"  [ / ] — период опроса/анализа (100..10000 мс, по умолчанию 250); --refresh-ms / refresh interval",
 		"",
 		head("КЛАВИШИ / KEYS"),
 		"  ←/→ h/l — частота/tune; ↑/↓ — шаг/step (live) / выбор/select (compare); -/+ — BW",
@@ -1014,6 +1049,7 @@ var (
 	styleDim    = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
 	styleAccent = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("81"))
 	styleGood   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("78"))
+	styleWarn   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("214"))
 	styleBad    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("203"))
 	styleSel    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("255")).Background(lipgloss.Color("24"))
 	styleBase   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("120"))
@@ -1430,8 +1466,8 @@ func (m *model) viewLive() string {
 	chart := m.frameBox(fmt.Sprintf("SPECTRUM/СПЕКТР  ±%.3f MHz  (dB rel. peak/отн. пика)", m.trackBwHz/2e6), chartBody, w)
 	metrics := m.frameBox("METRICS / МЕТРИКИ  (? = legend/легенда)", metricLines, w)
 
-	footer := styleDim.Render("←/→ tune/частота  [1] 1 kHz  [2] 1 MHz  [3] 10 MHz  ↑/↓ step/шаг  -/+ TrackBW/полоса") + "\n" +
-		styleDim.Render("s save/сохранить  c connect/подкл  u USB  g gain/усил.  p constellation/созвездие  Tab compare/сравнить  ? legend/легенда  q quit/выход")
+	footer := styleDim.Render(fmt.Sprintf("←/→ tune/частота  [1] 1 kHz  [2] 1 MHz  [3] 10 MHz  ↑/↓ step/шаг  -/+ TrackBW/полоса  [ ] poll/опрос %d ms", m.refreshMS)) + "\n" +
+		styleDim.Render("s save/сохр.  c conn/подкл  u USB  g gain/усил  p const/созвездие  Tab cmp/сравн.  ? legend/легенда  q quit/выход")
 	status := styleDim.Render(m.status)
 	if m.statusErr {
 		status = styleBad.Render(m.status)
@@ -1455,9 +1491,9 @@ func (m *model) viewLive() string {
 
 func (m *model) viewConsSelection() string {
 	title := "CONSTELLATION / СОЗВЕЗДИЕ — MODULATION / МОДУЛЯЦИЯ"
-	current := "AUTO"
+	current := "?"
 	if mod := modOrder(m.modMode); mod > 0 {
-		current = pskName(mod)
+		current = modulationName(mod)
 	}
 	if m.consMenuRate {
 		title = "CONSTELLATION / СОЗВЕЗДИЕ — CODE RATE / КОД-РЕЙТ (FEC)"
@@ -1483,10 +1519,12 @@ func (m *model) viewConsSelection() string {
 			"Код-рейт FEC не определяется по созвездию; это ручная метка модкода.")
 	} else {
 		labels := []string{
-			"AUTO — auto-detect / автоопределение (BPSK/QPSK/8PSK)",
 			"BPSK (2-PSK)",
 			"QPSK (4-PSK)",
 			"8PSK",
+			"16APSK (4+12)",
+			"32APSK (4+12+16)",
+			"CW — unmodulated carrier / немодулированная несущая",
 		}
 		for i, label := range labels {
 			if i == m.consMenuSel {
@@ -1495,8 +1533,8 @@ func (m *model) viewConsSelection() string {
 				body = append(body, "  "+label)
 			}
 		}
-		body = append(body, "", "AUTO evaluates BPSK, QPSK and 8PSK; manual selection fixes the constellation order.",
-			"AUTO проверяет BPSK, QPSK и 8PSK; ручной выбор фиксирует порядок созвездия.")
+		body = append(body, "", "Manual modulation selection; if another modulation fits better, a colored blinking hint is shown.",
+			"Ручной выбор модуляции; если другая модуляция подходит лучше, показывается цветная мигающая подсказка.")
 	}
 	lines := []string{m.frameBox(title, body, m.width)}
 	lines = append(lines, styleDim.Render("↑/↓ (j/k) — select/выбор   Enter — apply/применить   Esc — cancel/отмена"))
@@ -1608,28 +1646,45 @@ func (m *model) viewConstellation() string {
 		infoLines = []string{styleDim.Render("No constellation yet / нет созвездия — waiting for IQ / ждём IQ...")}
 	} else {
 		c := m.cons
-		modText := "AUTO"
-		if c.Auto {
-			modText = fmt.Sprintf("%s (auto/авто %.0f%%)", pskName(c.Order), c.Confidence*100)
-		} else {
-			modText = fmt.Sprintf("%s (manual/вручную)", pskName(c.Order))
-		}
 		modcod := constellationModcodText(m.modMode, m.codeRate, c)
-		rateSrc := "auto/авто"
-		if !c.RateAuto {
-			rateSrc = "manual/вручную"
+		qualWord := "POOR/ПЛОХО"
+		if c.Quality >= 0.8 {
+			qualWord = "GOOD/ХОРОШО"
+		} else if c.Quality >= 0.5 {
+			qualWord = "FAIR/НОРМ"
 		}
-		if c.Direct {
-			rateSrc += ", raw/напрямую"
+		modLine := fmt.Sprintf("Mod/Модуляция: %s  Modcod/Модкод: %s", c.Modulation, modcod)
+		if c.Hint != "" {
+			hintStyle := styleWarn
+			if (time.Now().UnixMilli()/500)%2 == 0 {
+				hintStyle = styleBad
+			}
+			modLine += hintStyle.Render(fmt.Sprintf("  ! Hint/Подсказка: похоже/looks like %s", c.Hint))
 		}
-		infoLines = append(infoLines,
-			fmt.Sprintf("Mod/Модуляция: %-25s Modcod/Модкод: %s", modText, modcod),
-			fmt.Sprintf("Symbol rate/Симв. скор.: %.6f MS/s (%s)  SPS %.2f  Offset/Сдвиг %+.3f kHz",
-				c.SymbolRateHz/1e6, rateSrc, c.Sps, c.OffsetHz/1e3),
-			fmt.Sprintf("EVM %.2f%%  Rel/Отн. %.3f  M %d  Points/Точек %d",
-				c.Evm*100, c.RelErr, c.Order, len(c.Points)))
+		infoLines = append(infoLines, modLine)
+		if c.Order == 1 {
+			infoLines = append(infoLines,
+				fmt.Sprintf("Carrier/Несущая: %+.3f kHz  CW (no symbol rate/без симв. скорости)  Points/Точек %d",
+					c.OffsetHz/1e3, len(c.Points)),
+				fmt.Sprintf("Quality/Качество: %.0f%% (%s)  EVM n/a  SNR/ОСШ n/a  M CW",
+					c.Quality*100, qualWord))
+		} else {
+			rateSrc := "auto/авто"
+			if !c.RateAuto {
+				rateSrc = "manual/вручную"
+			}
+			if c.Direct {
+				rateSrc += ", raw/напрямую"
+			}
+			infoLines = append(infoLines,
+				fmt.Sprintf("Symbol rate/Симв. скор.: %.6f MS/s (%s)  SPS %.2f  Offset/Сдвиг %+.3f kHz",
+					c.SymbolRateHz/1e6, rateSrc, c.Sps, c.OffsetHz/1e3),
+				fmt.Sprintf("Quality/Качество: %.0f%% (%s)  EVM %.2f%% (lower/меньше→better/лучше)  SNR/ОСШ %.2f dB",
+					c.Quality*100, qualWord, c.Evm*100, c.SnrDB),
+				fmt.Sprintf("Rel/Отн. %.3f  M %d  Points/Точек %d", c.RelErr, c.Order, len(c.Points)))
+		}
 	}
-	chartH := clampInt(m.height-15, 6, 26)
+	chartH := clampInt(m.height-16, 6, 26)
 	chartBody := renderConstellation(m.cons, inner, chartH)
 	chart := m.frameBox("CONSTELLATION / СОЗВЕЗДИЕ  I→ Q↑  ±1.5 (RMS=1)", chartBody, w)
 	info := m.frameBox("MODULATION / МОДУЛЯЦИЯ  (? = legend/легенда)", infoLines, w)
@@ -1638,8 +1693,8 @@ func (m *model) viewConstellation() string {
 	if m.statusErr {
 		status = styleBad.Render(m.status)
 	}
-	footer := styleDim.Render("←/→ tune/частота  [1] 1 kHz  [2] 1 MHz  [3] 10 MHz  ↑/↓ step/шаг") + "\n" +
-		styleDim.Render("m mod/меню модуляции  k FEC/меню код-рейта  c connect/подкл  u USB  g gain/усил.  p live/спектр  ? legend/легенда  q quit/выход")
+	footer := styleDim.Render(fmt.Sprintf("←/→ tune/частота  [1] 1 kHz  [2] 1 MHz  [3] 10 MHz  ↑/↓ step/шаг  [ ] poll/опрос %d ms", m.refreshMS)) + "\n" +
+		styleDim.Render("m mod/модул.  k FEC/код-рейт  c conn/подкл  u USB  g gain/усил  p live/спектр  ? legend/легенда  q quit/выход")
 	title := "ANTSDR E310"
 	if m.device == deviceHackrf {
 		title = "HACKRF ONE"

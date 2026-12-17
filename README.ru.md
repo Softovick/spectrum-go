@@ -2,7 +2,7 @@
 
 # ANTSDR / HackRF — TUI для спектра и сравнения rolloff (Go)
 
-Терминальный анализатор спектра для **ANTSDR E310** (libiio по IP/USB) и **HackRF One** (USB). Показывает живой спектр, сохраняет форму сигнала в JSON, сравнивает несколько сохранённых форм для оценки rolloff и строит созвездие PSK I/Q с автоопределением BPSK/QPSK/8PSK. Подписи интерфейса и легенда двуязычные (английский/русский).
+Терминальный анализатор спектра для **ANTSDR E310** (libiio по IP/USB) и **HackRF One** (USB). Показывает живой спектр, сохраняет форму сигнала в JSON, сравнивает несколько сохранённых форм для оценки rolloff и строит созвездие PSK I/Q с ручным выбором BPSK/QPSK/8PSK/16APSK/32APSK/CW, подсказкой о несовпадении, ОСШ и оценкой качества 0–100%. Подписи интерфейса и легенда двуязычные (английский/русский).
 
 ## Требования
 
@@ -13,19 +13,22 @@
 ## Сборка
 
 ```sh
-CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buildid=' -o antsdr-tui .
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buildid=' -o antsdr-tui.exe .
+CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buildid=' -o spectrum-go .
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buildid=' -o spectrum-go.exe .
 ```
+
+Или через Makefile: `make build` (Linux), `make build-windows` (Windows), `make test`, `make fmt`, `make clean`.
 
 ## Запуск
 
 ```sh
-./antsdr-tui                      # автоопределение HackRF, иначе ANTSDR ip:192.168.1.10
-./antsdr-tui --freq 950e6 --gain 20
-./antsdr-tui --hackrf --rate 10e6 --freq 950e6 --lna 0 --vga 0
-./antsdr-tui --mod auto --symbol-rate 0   # PSK автоопределение; p — созвездие
-./antsdr-tui --modcod qpsk-1/4            # ручной modcod (модуляция + код-рейт)
-./antsdr-tui compare --dir .      # сравнить сохранённые *.json
+./spectrum-go                      # автоопределение HackRF, иначе ANTSDR ip:192.168.1.10
+./spectrum-go --freq 950e6 --gain 20
+./spectrum-go --hackrf --rate 10e6 --freq 950e6 --lna 0 --vga 0
+./spectrum-go --mod 8psk --symbol-rate 0      # ручной выбор модуляции (по умолчанию qpsk); p — созвездие
+./spectrum-go --refresh-ms 250             # период опроса 100..10000 мс ([ / ] в TUI)
+./spectrum-go --modcod qpsk-1/4            # ручной modcod (модуляция + код-рейт)
+./spectrum-go compare --dir .      # сравнить сохранённые *.json
 ```
 
 Без флагов подключения утилита проверяет HackRF через `hackrf_info`, затем пробует ANTSDR `ip:192.168.1.10`; при ошибке открывается меню подключения.
@@ -39,8 +42,9 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buil
 | `↑` / `↓` | сменить шаг (live) или выбрать форму (compare) |
 | `-` / `+` | полоса отслеживания −/+ 1 МГц |
 | `s` | сохранить форму сигнала |
-| `p` | созвездие PSK (I/Q Braille-график, EVM, порядок/уверенность) |
-| `m` / `k` | меню выбора модуляции (`AUTO/QPSK/8PSK/BPSK`) / меню код-рейта FEC |
+| `p` | созвездие (I/Q Braille-график, Quality %, EVM, ОСШ, ручная модуляция и подсказка) |
+| `m` / `k` | меню модуляции (`BPSK/QPSK/8PSK/16APSK/32APSK/CW`) / метка код-рейта FEC |
+| `[` / `]` | период опроса/анализа −/+ 100 мс (100..10000 мс) |
 | `c` / `u` | меню подключения / ANTSDR USB RNDIS `ip:192.168.2.1` |
 | `Tab` | переключить live / compare |
 | `Enter` / `b` | назначить выбранную форму базовой (compare) |
@@ -48,7 +52,7 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buil
 | `?` / `Esc` | открыть-закрыть легенду / закрыть |
 | `q` | выход |
 
-В созвездии символьная скорость и тактирование определяются автоматически; `--symbol-rate HZ` задаёт скорость вручную. Автоопределение поддерживает BPSK, QPSK и 8PSK. Код-рейт (FEC) по одному созвездию не определяется — это ручная метка (`k` или `--modcod qpsk-1/4`).
+В созвездии символьная скорость и тактирование определяются автоматически; `--symbol-rate HZ` задаёт скорость вручную. Модуляция выбирается вручную (`m` или `--mod`, по умолчанию QPSK): BPSK, QPSK, 8PSK, 16APSK, 32APSK и CW. Если другая модуляция подходит заметно лучше, цветная мигающая **Hint/Подсказка** подсказывает её, а оценка качества занижается. **Quality/Качество** вычисляется по EVM (`100% × (1 − EVM/50%)`, больше — лучше); **EVM** — расстояние до ближайшей идеальной точки (меньше — лучше); **SNR/ОСШ** — `−20·log10(EVM)` дБ, показывается рядом с EVM. Код-рейт FEC меняет только избыточность и не меняет форму созвездия, поэтому это ручная метка (`k` или `--modcod qpsk-1/4`).
 
 ## Тесты
 

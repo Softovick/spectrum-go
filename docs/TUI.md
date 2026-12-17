@@ -11,7 +11,7 @@ No separate scripts or shortcuts are needed: run the binaries themselves.
 **Linux / CachyOS** — build the binary and double-click it:
 
 ```sh
-go build -o antsdr-tui .
+go build -o spectrum-go .
 ```
 
 Command-line arguments are optional. Without explicit connection flags (`--device`, `--hackrf`, `--uri`, `--usb`) the utility auto-detects HackRF USB via `hackrf_info`:
@@ -26,16 +26,16 @@ The binary checks whether it has a terminal: if launched from a file manager wit
 
 ```sh
 # ANTSDR over Ethernet
-./antsdr-tui --freq 950e6 --gain 20 --dir .
+./spectrum-go --freq 950e6 --gain 20 --dir .
 
 # HackRF One over USB
-./antsdr-tui --hackrf --rate 10e6 --freq 950e6 --dir .
+./spectrum-go --hackrf --rate 10e6 --freq 950e6 --dir .
 ```
 
-**Windows** — build and double-click `antsdr-tui.exe`:
+**Windows** — build and double-click `spectrum-go.exe`:
 
 ```sh
-GOOS=windows GOARCH=amd64 go build -o antsdr-tui.exe .
+GOOS=windows GOARCH=amd64 go build -o spectrum-go.exe .
 ```
 
 The console `.exe` opens a console window itself on double-click; on an initial connection error the utility does not close but opens the connection menu, as on Linux. Put `iio_readdev.exe`/`iio_attr.exe` (for ANTSDR), `hackrf_info.exe` (for HackRF auto-detection) and `hackrf_transfer.exe` (for HackRF capture) next to the `.exe` (the program searches the executable directory), in `PATH`, or pass `--tools-dir`.
@@ -58,7 +58,7 @@ By default shapes are saved to the current directory; `--dir` sets the directory
 You need `hackrf_info` for auto-detection and `hackrf_transfer` for capture (package `hackrf` / `hackrf-tools`; on Windows `hackrf_info.exe` and `hackrf_transfer.exe`). Launch:
 
 ```sh
-./antsdr-tui --device hackrf --rate 10e6 --freq 950e6 --lna 0 --vga 0
+./spectrum-go --device hackrf --rate 10e6 --freq 950e6 --lna 0 --vga 0
 ```
 
 - `--device hackrf` or the short `--hackrf` selects the HackRF USB backend;
@@ -88,8 +88,8 @@ Press `c` in live mode to open the connection menu:
 ANTSDR launch flags:
 
 ```sh
-./antsdr-tui --uri ip:192.168.1.10 --freq 950e6 --gain 20
-./antsdr-tui --usb --freq 950e6 --gain 20
+./spectrum-go --uri ip:192.168.1.10 --freq 950e6 --gain 20
+./spectrum-go --usb --freq 950e6 --gain 20
 ```
 
 ## Live mode
@@ -112,8 +112,9 @@ At the bottom are the current frame metrics and control hints:
 | `-` / `+` | decrease/increase tracking bandwidth by 1 MHz |
 | `s` | save the signal shape to `--dir` |
 | `g` | gain menu: HackRF `LNA`/`VGA`/`AMP`; ANTSDR manual `RX Gain` (`a` restores auto) |
-| `p` | PSK constellation view (press again for live) |
-| `m` / `k` | constellation modulation `AUTO/QPSK/8PSK/BPSK` / FEC code-rate label |
+| `p` | constellation view (auto BPSK/QPSK/8PSK/16APSK/32APSK/CW; press again for live) |
+| `m` / `k` | modulation `AUTO/BPSK/QPSK/8PSK/16APSK/32APSK/CW` / FEC code-rate label |
+| `[` / `]` | analysis refresh interval −/+ 100 ms (100..10000 ms) |
 | `c` | change connection (enter `hackrf` or ANTSDR IP/URI) |
 | `u` | quickly switch to ANTSDR USB RNDIS `ip:192.168.2.1` |
 | `Tab` | go to comparison of saved shapes |
@@ -123,13 +124,15 @@ At the bottom are the current frame metrics and control hints:
 
 In the gain dialog (`g`): `↑/↓` selects a row, `←/→` changes it (`AMP` toggles), `d` resets defaults (`LNA 0 / VGA 0 / AMP off`; ANTSDR auto), `Enter` applies, `Esc` cancels; for ANTSDR `a` restores automatic gain. HackRF gain changes restart the IQ stream; ANTSDR changes apply live.
 
+The analysis refresh interval is `--refresh-ms MS` (default 250, range 100..10000) and can be changed live with `[` / `]`; it controls how often the TUI decodes a new block. The SDR stream itself remains continuous — to reduce device activity/heat also lower `--rate` or `--bw`.
+
 Capture uses `iio_readdev` (ANTSDR) or `hackrf_transfer` (HackRF); on the device the utility changes RX LO, sample rate, bandwidth and gain/gains. Before launch close SDRangel, iio-oscilloscope and other programs that may hold the SDR so they do not occupy the device.
 
-## PSK constellation / Созвездие PSK
+## Constellation / Созвездие
 
-Press `p` in live or compare view to open the PSK constellation; `p` again returns to live.
+Press `p` in live or compare view to open the constellation; `p` again returns to live.
 
-![PSK constellation in Go TUI](images/constellation-go.png)
+![Constellation in Go TUI](images/constellation-go.png)
 
 The screenshot is a real QPSK 3/5 signal at 950 MHz, 3 MS/s on the HackRF input (LNA/VGA 0 dB). Auto-detection picks QPSK; the four clusters are visible, with EVM ≈8% residual phase noise after carrier tracking. The FEC 3/5 label was selected manually with `k` (`Modcod/Модкод: QPSK 3/5`).
 
@@ -137,12 +140,25 @@ The screenshot is a real QPSK 3/5 signal at 950 MHz, 3 MS/s on the HackRF input 
 
 Press `m` to open this modulation menu, select with `↑/↓` and apply with `Enter` (`Esc` cancels). The `k` key opens the matching code-rate menu.
 
-- The analyzer applies an RRC matched filter (rolloff 0.35), recovers symbol timing and carrier offset/phase, and plots normalized I/Q symbols (RMS radius = 1) as a Braille scatter. **EVM** is the RMS distance to the nearest ideal point; **Rel** is the RMS phase error divided by the ideal spacing.
+- The analyzer applies an RRC matched filter (rolloff 0.35), recovers symbol timing and carrier offset/phase, and plots up to 16k normalized I/Q symbols (RMS radius = 1) as a Braille scatter. **Quality/Качество** is a single 0..100% score from EVM (`100% × (1 − EVM/50%)`, higher is better); **EVM** is the RMS distance to the nearest ideal point (lower is better); **Rel** is the RMS phase error divided by the ideal spacing; `detect` is auto-detection confidence.
 - **Automatic symbol rate** is used by default (`--symbol-rate 0`); `--symbol-rate HZ` sets it manually. If no symbol-rate line is detected (for example raw symbol samples at the sample rate), the view falls back to the raw samples.
-- **Automatic modulation** (`--mod auto`, default) evaluates BPSK, QPSK and 8PSK and reports the chosen order and confidence. Manual selection in TUI: press `m` to open the modulation menu, choose with `↑/↓`, confirm with `Enter` (`Esc` cancels); CLI flag `--mod bpsk|qpsk|8psk` also works.
-- **Modcod/code rate**: only modulation type can be inferred from the constellation; FEC code rate does not change the PSK constellation. Press `k` to open the code-rate selection menu (or use `--modcod qpsk-1/4`, `--modcod 8psk-3/4`). The label is shown in the `Modcod/Модкод` field.
-- A clean high-SNR source should show tight clusters at the ideal angles (2/4/8 per circle). Arcs or wide smears indicate residual phase noise, low SNR, clipping or an unsuitable/symbol-rate/pulse-shape setting. Very narrow or missing clusters can also be caused by LO phase noise in the source/receiver chain.
-- Keys in this view: `←/→` (or `h/l`) tune by the selected step, `1/2/3` set step 1 kHz/1 MHz/10 MHz, `↑/↓` change step, `m` modulation selection menu, `k` code-rate selection menu, `c` connection menu, `u` USB RNDIS, `?` legend, `q` quit.
+- **Automatic modulation** (`--mod auto`, default) detects BPSK, QPSK, 8PSK, 16APSK (4+12), 32APSK (4+12+16) and CW (unmodulated carrier, carrier offset + line purity). Manual selection in TUI: press `m` to open the modulation menu, choose with `↑/↓`, confirm with `Enter` (`Esc` cancels); CLI flag `--mod bpsk|qpsk|8psk|16apsk|32apsk|cw` also works.
+- **Modcod/code rate**: only modulation type can be inferred from the constellation; FEC code rate changes coding redundancy only and does not change the constellation shape (for the same modulation), so it is a manual label. Press `k` to open the code-rate selection menu (or use `--modcod qpsk-1/4`, `--modcod 8psk-3/4`). The label is shown in the `Modcod/Модкод` field.
+- A clean high-SNR source should show tight clusters at the ideal angles (2/4/8 points per ring for PSK, 2/3 rings for APSK, or a single CW point). Arcs or wide smears indicate residual phase noise, low SNR, clipping or an unsuitable symbol-rate/pulse-shape setting. Very narrow or missing clusters can also be caused by LO phase noise in the source/receiver chain.
+- Keys in this view: `←/→` (or `h/l`) tune by the selected step, `1/2/3` set step 1 kHz/1 MHz/10 MHz, `↑/↓` change step, `m` modulation selection menu, `k` code-rate selection menu, `[ / ]` refresh interval, `c` connection menu, `u` USB RNDIS, `?` legend, `q` quit.
+
+### Auto-detection algorithm
+
+Both Go and Rust versions use the same pipeline.
+
+1. **IQ and DC**: decode raw SC16 (ANTSDR) or CS8 (HackRF) samples into complex values and subtract the DC mean.
+2. **CW check** (`auto`/`cw`): Hann-windowed FFT; if the strongest bin plus ±5 neighbours contain at least 25% of total power, the signal is classified as `CW` (unmodulated carrier) and its carrier offset and line purity are shown. A carrier exactly at 0 Hz after DC removal can be lost; shift tuning by 1–2 steps.
+3. **Symbol rate and timing**: the envelope-power spectrum (`|x|² − mean`, Hann-windowed FFT, parabolic peak interpolation) gives the cyclostationary line at `Rs`, rejected if the peak is below 20× the median bin power; if no line exists, raw samples are used directly. Oerder–Meyr recovers the symbol timing, then an RRC matched filter (roll-off 0.35, span 8 symbols) samples up to 16,384 symbols at their centers.
+4. **Candidates**:
+   - **PSK M=2/4/8**: normalize by RMS, raise to the M-th power, find residual CFO with a zero-padded FFT and adjacent-bin correlation, track phase with a 3-symbol sliding window, rotate the symbols and compare with ideal M-PSK points. A candidate is valid only when all M phase bins contain at least 1% of the evaluated symbols.
+   - **16APSK (4+12) / 32APSK (4+12+16)**: estimate coarse CFO from the 4th-power tone, inner-ring phase, split amplitudes into 2/3 rings with k-means, refine CFO and phase over 3 iterations using nearest-ring phase errors, normalize by RMS and compare with the ideal rings. A candidate is valid only when all phase bins are occupied and the ring centers are separated (>1.4× between rings for 2 rings; >1.4× and >1.3× for 3 rings).
+5. **Selection**: candidates are evaluated from lowest to highest order; the first valid candidate becomes the best, and a higher-order valid candidate replaces it only if `EVM < 0.70 × current EVM` (at least 30% improvement); APSK additionally requires occupied bins and separated rings. This prevents noisy or clipped QPSK from flipping to 8PSK/16APSK/32APSK. If no valid candidate exists, the lowest-EVM PSK fit is used as fallback.
+6. **Metrics**: `EVM` is the RMS distance to the nearest ideal point after RMS-radius normalization (lower is better); `Quality = 100% × clamp(1 − EVM / 0.5)` (100% at EVM=0, 0% at EVM ≥ 50%); `Rel` is the RMS phase error divided by the ideal angular spacing; `detect = 100% × clamp(1 − Rel / 0.25)` is the auto-detection confidence, not signal quality. `M`, `Points`, `SPS` and `Offset` come from the winning candidate. FEC code rate is a manual label only — for the same modulation it does not change the constellation shape.
 
 ## Legend / Легенда
 
@@ -194,8 +210,8 @@ Interface and table headers are in English and Russian (`signal / имя`, `Leve
 Command-line comparison, without the TUI:
 
 ```sh
-./antsdr-tui compare --dir .
-./antsdr-tui compare rolloff_0.20.json rolloff_0.35.json
+./spectrum-go compare --dir .
+./spectrum-go compare rolloff_0.20.json rolloff_0.35.json
 ```
 
 ## How to evaluate rolloff
@@ -238,7 +254,7 @@ Diagram: synthetic RRC with `Rs = 5 MHz`, `α = 0.20` and `α = 0.35`. Changing 
 1. Close SDRangel/iio-oscilloscope. Start the TUI with the required carrier, sample rate and bandwidth:
 
    ```sh
-   ./antsdr-tui --freq 950e6 --rate 20e6 --bw 20e6 --gain 20
+   ./spectrum-go --freq 950e6 --rate 20e6 --bw 20e6 --gain 20
    ```
 
    Tracking bandwidth must be wider than the signal; ANTSDR analog bandwidth should have margin so its filter does not cut the shoulders. Make sure the ADC is not overloaded.
@@ -254,8 +270,10 @@ Diagram: synthetic RRC with `Rs = 5 MHz`, `α = 0.20` and `α = 0.35`. Changing 
 ## Build
 
 ```sh
-CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buildid=' -o antsdr-tui .
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buildid=' -o antsdr-tui.exe .
+CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buildid=' -o spectrum-go .
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buildid=' -o spectrum-go.exe .
 ```
+
+Or use the Makefile: `make build`, `make build-windows`, `make test`, `make fmt`, `make clean`.
 
 Requires `iio_attr` and `iio_readdev` from libiio; on Linux they are already installed in the system. `hackrf_info` and `hackrf_transfer` come from the `hackrf` / `hackrf-tools` package.
